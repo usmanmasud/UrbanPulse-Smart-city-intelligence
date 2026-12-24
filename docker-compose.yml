@@ -1,0 +1,13 @@
+services:
+  urbanpulse:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - COOKIE_SECURE=false   # set true once behind HTTPS
+      - ALLOW_SIGNUP=true
+    volumes:
+      - urbanpulse-data:/data
+    restart: unless-stopped
+volumes:
+  urbanpulse-data:

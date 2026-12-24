@@ -1,0 +1,23 @@
+{
+  "name": "urbanpulse",
+  "version": "1.0.0",
+  "description": "UrbanPulse \u2014 smart city operations platform: traffic, waste, infrastructure and service requests in one dashboard.",
+  "main": "server/index.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "seed": "node server/seed.js",
+    "simulate": "node server/simulate.js",
+    "test": "node --test \"test/**/*.test.js\"",
+    "admin": "node server/admin.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "leaflet": "^1.9.4"
+  }
+}
