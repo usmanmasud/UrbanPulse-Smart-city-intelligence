@@ -107,7 +107,7 @@ function renderShell(active, title) {
           <div class="content" id="content"></div>
         </main>
       </div>`);
-    $('#logout').addEventListener('click', async () => { await api.post('/api/auth/logout'); location.hash = ''; location.reload(); });
+    $('#logout').addEventListener('click', async () => { await api.post('/api/auth/logout'); location.href = '/'; });
     $('#theme').addEventListener('click', toggleTheme);
     refreshBadges();
     setInterval(refreshBadges, 60e3);
@@ -126,7 +126,7 @@ function renderAuth(mode = 'login') {
   mount(document.body, html`
     <div class="auth">
       <section class="auth-hero">
-        <div class="brand" style="padding:0"><span class="brand-mark">${icon('pulse')}</span>UrbanPulse</div>
+        <a href="/" class="brand" style="padding:0;text-decoration:none"><span class="brand-mark">${icon('pulse')}</span>UrbanPulse</a>
         <h1>One operations picture for your city.</h1>
         <p>Traffic, waste, public infrastructure and service delivery, from sensors and citizen reports, in a single live dashboard.</p>
         <ul>
@@ -184,7 +184,7 @@ async function boot() {
   } catch {
     state.user = null;
     try { publicConfig = await api.get('/api/config'); } catch { /* keep defaults */ }
-    renderAuth('login');
+    renderAuth(location.hash === '#signup' && publicConfig.signup ? 'signup' : 'login');
     return;
   }
   document.body.innerHTML = '';

@@ -21,7 +21,7 @@ npm run seed      # creates a fully populated demo city (prints logins + an API 
 npm start         # http://localhost:3000
 ```
 
-Sign in with **demo@urbanpulse.local / demo1234**. Other demo logins: `operator@…` (operator) and `viewer@…` (read-only).
+The marketing landing page is at **http://localhost:3000** and the app at **http://localhost:3000/app**. Sign in with **demo@urbanpulse.local / demo1234**. Other demo logins: `operator@…` (operator) and `viewer@…` (read-only).
 
 To watch live data flow in, run the bundled sensor simulator in a second terminal. Use the API key that `npm run seed` printed:
 
@@ -137,7 +137,7 @@ npm start
 Put it behind HTTPS (a reverse proxy, or the platform's TLS), then set `COOKIE_SECURE=true` and `TRUST_PROXY=true`. Mount persistent storage at the `DB_FILE` path. Health check: `GET /healthz`.
 
 ### Configuration
-See [.env.example](.env.example). The main settings are `PORT`, `DB_FILE`, `COOKIE_SECURE`, `TRUST_PROXY`, `ALLOW_SIGNUP`, `TRIAL_DAYS`, `SENSOR_OFFLINE_MINUTES` and `READING_RETENTION_DAYS`.
+See [.env.example](.env.example). The main settings are `PORT`, `DB_FILE`, `CONTACT_EMAIL` (the landing page's "Talk to sales" address), `COOKIE_SECURE`, `TRUST_PROXY`, `ALLOW_SIGNUP`, `TRIAL_DAYS`, `SENSOR_OFFLINE_MINUTES` and `READING_RETENTION_DAYS`.
 
 ---
 
@@ -153,7 +153,8 @@ server/
   lib/auth.js       Sessions (HttpOnly cookie), roles, API-key auth
   routes/           auth, org, requests, assets, sensors (+ ingest), dashboard (+ alerts), public
   seed.js           Demo city generator · simulate.js device simulator · admin.js operator CLI
-public/             No-build vanilla-JS single-page app; charts are dependency-free SVG; maps use Leaflet
+public/             landing.html (marketing site at /) · index.html (app at /app) · report.html (citizen portal);
+                    no-build vanilla-JS single-page app; charts are dependency-free SVG; maps use Leaflet
 test/               API test suite (node:test): npm test
 ```
 

@@ -59,10 +59,10 @@ function createApp() {
   });
 
   // Public, unauthenticated flags the login page needs.
-  app.get('/api/config', async (_req, res, next) => {
+  app.get('/api/config', loadUser, async (req, res, next) => {
     try {
       const demo = !!(await db.get("SELECT 1 AS x FROM organizations WHERE slug = 'demo-city'"));
-      res.json({ signup: config.allowSignup, demo });
+      res.json({ signup: config.allowSignup, demo, contact: config.contactEmail || null, signedIn: !!req.user });
     } catch (e) { next(e); }
   });
 
@@ -91,7 +91,8 @@ function createApp() {
   app.use('/vendor/leaflet', express.static(path.join(__dirname, '..', 'node_modules', 'leaflet', 'dist'), { maxAge: '7d' }));
   app.use(express.static(pub, { index: false, maxAge: config.production ? '1h' : 0 }));
   app.get('/report/:slug', (_req, res) => res.sendFile(path.join(pub, 'report.html')));
-  app.get('/', (_req, res) => res.sendFile(path.join(pub, 'index.html')));
+  app.get('/app', (_req, res) => res.sendFile(path.join(pub, 'index.html')));
+  app.get('/', (_req, res) => res.sendFile(path.join(pub, 'landing.html')));
 
   // Errors
   // eslint-disable-next-line no-unused-vars

@@ -23,6 +23,9 @@ services:
       # Public demo city with shared logins (settings, team and deletes are locked; resets daily).
       - key: SEED_DEMO
         value: "true"
+      # Email for "Talk to sales" buttons on the landing page (optional; set in the dashboard).
+      - key: CONTACT_EMAIL
+        sync: false
       # From Turso: database URL (libsql://…) and an auth token. Entered in the dashboard, never committed.
       - key: DATABASE_URL
         sync: false

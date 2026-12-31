@@ -23,6 +23,8 @@ module.exports = {
   // Create the demo organization on first start (useful for a public showcase).
   seedDemo: env.SEED_DEMO === 'true',
   production: env.NODE_ENV === 'production',
+  // Shown on the landing page for "Talk to sales" (leave empty to route those buttons to sign-up).
+  contactEmail: env.CONTACT_EMAIL || '',
   // Set COOKIE_SECURE=true when serving over HTTPS (recommended in production).
   cookieSecure: env.COOKIE_SECURE === 'true',
   sessionDays: Number(env.SESSION_DAYS) || 14,

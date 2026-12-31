@@ -262,3 +262,16 @@ test('seeder builds the demo city; public-demo mode protects it', async () => {
     config.seedDemo = false;
   }
 });
+
+test('landing page at /, app at /app, config exposes CTA flags', async () => {
+  const landing = await fetch(base + '/');
+  assert.equal(landing.status, 200);
+  assert.match(await landing.text(), /See your whole city/);
+  const app = await fetch(base + '/app');
+  assert.equal(app.status, 200);
+  assert.match(await app.text(), /js\/app\.js/);
+  const cfg = (await client().get('/api/config')).body;
+  assert.equal(cfg.signedIn, false);
+  assert.ok('contact' in cfg);
+  assert.equal((await alpha.get('/api/config')).body.signedIn, true);
+});
