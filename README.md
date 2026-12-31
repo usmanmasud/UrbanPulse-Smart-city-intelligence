@@ -13,7 +13,7 @@ A city operations platform that pulls **sensor data, infrastructure records and 
 
 ## Quick start (2 minutes)
 
-Requirements: **Node.js 22.13 or newer**. Nothing else is needed: the database is SQLite, which is built into Node.
+Requirements: **Node.js 20 or newer**. Nothing else is needed: locally the database is a SQLite file. In production it can be a hosted [Turso](https://turso.tech) database (SQLite-compatible) with no code changes.
 
 ```bash
 npm install
@@ -68,7 +68,7 @@ The citizen reporting portal for the demo is at **http://localhost:3000/report/d
 npm run admin -- orgs                          # customers + usage
 npm run admin -- set-plan <slug> growth        # trial | starter | growth | enterprise
 npm run admin -- extend-trial <slug> 14
-npm run admin -- backup ./backups/today.db     # consistent online backup
+npm run admin -- backup ./backups/today.db     # local SQLite backup (Turso has its own backups)
 ```
 
 ---
@@ -110,7 +110,18 @@ curl -X POST https://your-host/api/v1/requests -H "X-API-Key: up_xxx" -H "Conten
 
 ## Deploying
 
-### Docker
+### Free: Render + Turso (no card)
+Render runs the app on its free tier, and Turso stores the data on its free tier. Render's free disk is wiped on every restart, so the database must live in Turso.
+
+1. **Turso:** sign up at [turso.tech](https://turso.tech) and create a database, choosing a region near your users. Copy its **URL** (`libsql://…`) and create an **auth token**.
+2. **Render:** sign up at [render.com](https://render.com) with GitHub. Choose **New → Blueprint**, pick this repository, and paste the Turso URL and token into `DATABASE_URL` and `DATABASE_AUTH_TOKEN`. [render.yaml](render.yaml) sets everything else.
+3. Open the `https://<name>.onrender.com` URL Render gives you. The tables are created on first start. With `SEED_DEMO=true`, the demo city is created as well.
+
+Free-tier trade-offs: the app sleeps after 15 minutes without visitors, and the first visit after that takes about a minute. Background checks (offline sensors) run only while the app is awake. Every push to `main` redeploys automatically.
+
+**Public demo mode** (`SEED_DEMO=true`): visitors can sign in to the demo city with the shared logins. For that org only, settings, team, API keys, password changes and deletes are locked, and it rebuilds itself every 24 hours. Customers' own organizations are unaffected. Set `SEED_DEMO=false` to turn this off.
+
+### Docker (any host with persistent storage)
 ```bash
 docker compose up -d --build
 docker compose exec urbanpulse node server/seed.js   # optional demo data
@@ -136,7 +147,7 @@ See [.env.example](.env.example). The main settings are `PORT`, `DB_FILE`, `COOK
 server/
   index.js          HTTP server + background jobs (offline detection, retention, session cleanup)
   app.js            Express app, security headers, routing
-  db.js             SQLite schema + migrations (node:sqlite, WAL mode)
+  db.js             Schema + migrations; libSQL client (local SQLite file or Turso)
   lib/domain.js     Plans, categories, SLAs, asset types, sensor kinds: edit to fit a customer
   lib/services.js   Business rules: request creation, ingest + alert engine, plan limits, audit
   lib/auth.js       Sessions (HttpOnly cookie), roles, API-key auth
@@ -146,7 +157,7 @@ public/             No-build vanilla-JS single-page app; charts are dependency-f
 test/               API test suite (node:test): npm test
 ```
 
-**Dependencies:** `express` and `leaflet` only.
+**Dependencies:** `express`, `leaflet` and `@libsql/client` only.
 
 **Security:** scrypt password hashing; sessions stored as hashed tokens; SameSite=Strict HttpOnly cookies plus an Origin check on writes; API keys stored as hashes and shown once; strict CSP; per-tenant scoping on every query; rate limits on login, sign-up, the public portal and ingest; a honeypot on the public form; CSV formula-injection protection; an audit log of changes.
 
@@ -156,7 +167,7 @@ test/               API test suite (node:test): npm test
 
 These are deliberate scope cuts for a first release. Plan them in as customers grow:
 
-- **Scale:** SQLite and in-memory rate limiting are designed for a **single instance**. That comfortably handles a city's worth of sensors at minute-level cadence. For multi-instance or very high-frequency ingest, move to PostgreSQL/TimescaleDB and a shared rate-limit store. All SQL lives in `server/routes` and `server/lib`.
+- **Scale:** in-memory rate limiting is designed for a **single instance**. That comfortably handles a city's worth of sensors at minute-level cadence. For multi-instance or very high-frequency ingest, move to PostgreSQL/TimescaleDB and a shared rate-limit store. All SQL lives in `server/routes` and `server/lib`.
 - **No email or SMS yet:** new users and password resets get a one-time temporary password for the admin to pass on. Add an email or SMS provider (and citizen status notifications) when you choose one.
 - **No photo uploads** on requests or the citizen portal yet.
 - **No SSO/SAML**, which many government buyers will ask for. **No billing integration**: licences are set with the admin CLI.

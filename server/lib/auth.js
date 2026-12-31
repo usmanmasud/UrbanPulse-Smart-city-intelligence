@@ -15,21 +15,22 @@ function parseCookies(header = '') {
   return out;
 }
 
-function createSession(res, userId) {
+async function createSession(res, userId) {
   const token = randomToken();
   const expires = new Date(Date.now() + config.sessionDays * 86400e3);
-  db.get().prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?,?,?)')
-    .run(sha256(token), userId, expires.toISOString());
-  db.get().prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(new Date().toISOString(), userId);
+  await db.batch([
+    ['INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?,?,?)', sha256(token), userId, expires.toISOString()],
+    ['UPDATE users SET last_login_at = ? WHERE id = ?', new Date().toISOString(), userId],
+  ]);
   res.cookie(COOKIE, token, {
     httpOnly: true, sameSite: 'strict', secure: config.cookieSecure, expires, path: '/',
   });
   return token;
 }
 
-function destroySession(req, res) {
+async function destroySession(req, res) {
   const token = readToken(req);
-  if (token) db.get().prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
+  if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', sha256(token));
   res.clearCookie(COOKIE, { path: '/' });
 }
 
@@ -40,18 +41,23 @@ function readToken(req) {
 }
 
 /** Attaches req.user and req.org when a valid session exists. */
-function loadUser(req, _res, next) {
-  const token = readToken(req);
-  if (!token) return next();
-  const row = db.get().prepare(`
-    SELECT u.id, u.org_id, u.email, u.name, u.role, s.expires_at
-    FROM sessions s JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ? AND u.active = 1`).get(sha256(token));
-  if (row && Date.parse(row.expires_at) > Date.now()) {
-    req.user = { id: row.id, org_id: row.org_id, email: row.email, name: row.name, role: row.role };
-    req.org = db.get().prepare('SELECT * FROM organizations WHERE id = ?').get(row.org_id);
-  }
-  next();
+async function loadUser(req, _res, next) {
+  try {
+    const token = readToken(req);
+    if (!token) return next();
+    const row = await db.get(`
+      SELECT u.id, u.org_id, u.email, u.name, u.role, s.expires_at,
+        o.id AS o_id, o.name AS o_name, o.slug AS o_slug, o.type AS o_type, o.plan AS o_plan,
+        o.trial_ends_at AS o_trial_ends_at, o.center_lat AS o_center_lat, o.center_lng AS o_center_lng,
+        o.public_reporting AS o_public_reporting, o.created_at AS o_created_at
+      FROM sessions s JOIN users u ON u.id = s.user_id JOIN organizations o ON o.id = u.org_id
+      WHERE s.token_hash = ? AND u.active = 1`, sha256(token));
+    if (row && Date.parse(row.expires_at) > Date.now()) {
+      req.user = { id: row.id, org_id: row.org_id, email: row.email, name: row.name, role: row.role };
+      req.org = Object.fromEntries(Object.entries(row).filter(([k]) => k.startsWith('o_')).map(([k, v]) => [k.slice(2), v]));
+    }
+    next();
+  } catch (e) { next(e); }
 }
 
 const ROLE_RANK = { viewer: 1, operator: 2, admin: 3 };
@@ -64,19 +70,35 @@ const requireRole = (min = 'viewer') => (req, _res, next) => {
 };
 
 /** Authenticates device/integration calls with an X-API-Key header. Sets req.org. */
-function requireApiKey(req, _res, next) {
-  const key = req.get('x-api-key') || (req.get('authorization') || '').replace(/^ApiKey\s+/i, '');
-  if (!key) return next(new HttpError(401, 'Missing X-API-Key header'));
-  const row = db.get().prepare('SELECT * FROM api_keys WHERE key_hash = ? AND revoked = 0').get(sha256(key));
-  if (!row) return next(new HttpError(401, 'Invalid API key'));
-  db.get().prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').run(new Date().toISOString(), row.id);
-  req.org = db.get().prepare('SELECT * FROM organizations WHERE id = ?').get(row.org_id);
-  req.apiKey = { id: row.id, name: row.name };
+async function requireApiKey(req, _res, next) {
+  try {
+    const key = req.get('x-api-key') || (req.get('authorization') || '').replace(/^ApiKey\s+/i, '');
+    if (!key) return next(new HttpError(401, 'Missing X-API-Key header'));
+    const row = await db.get('SELECT * FROM api_keys WHERE key_hash = ? AND revoked = 0', sha256(key));
+    if (!row) return next(new HttpError(401, 'Invalid API key'));
+    const [, org] = await Promise.all([
+      db.run('UPDATE api_keys SET last_used_at = ? WHERE id = ?', new Date().toISOString(), row.id),
+      db.get('SELECT * FROM organizations WHERE id = ?', row.org_id),
+    ]);
+    req.org = org;
+    req.apiKey = { id: row.id, name: row.name };
+    next();
+  } catch (e) { next(e); }
+}
+
+/**
+ * In public-demo mode (SEED_DEMO=true) everyone shares the demo logins, so actions that would
+ * lock others out or wreck the showcase are refused for the demo organization only.
+ */
+function blockInDemo(req, _res, next) {
+  if (config.seedDemo && req.org && req.org.slug === 'demo-city') {
+    return next(new HttpError(403, 'This action is disabled in the public demo. Start a free trial to get your own workspace.'));
+  }
   next();
 }
 
-function purgeExpiredSessions() {
-  db.get().prepare('DELETE FROM sessions WHERE expires_at < ?').run(new Date().toISOString());
+async function purgeExpiredSessions() {
+  await db.run('DELETE FROM sessions WHERE expires_at < ?', new Date().toISOString());
 }
 
-module.exports = { createSession, destroySession, loadUser, requireRole, requireApiKey, purgeExpiredSessions, COOKIE };
+module.exports = { createSession, destroySession, loadUser, requireRole, requireApiKey, blockInDemo, purgeExpiredSessions, COOKIE };

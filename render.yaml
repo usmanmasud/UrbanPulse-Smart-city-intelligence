@@ -1,0 +1,30 @@
+# Render Blueprint — free web service. Data lives in Turso (free), not on Render's disk.
+# Deploy: Render dashboard → New → Blueprint → pick this repo, then paste the two Turso values.
+services:
+  - type: web
+    name: urbanpulse
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node server/index.js
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: TRUST_PROXY
+        value: "true"
+      - key: ALLOW_SIGNUP
+        value: "true"
+      # Public demo city with shared logins (settings, team and deletes are locked; resets daily).
+      - key: SEED_DEMO
+        value: "true"
+      # From Turso: database URL (libsql://…) and an auth token. Entered in the dashboard, never committed.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_AUTH_TOKEN
+        sync: false

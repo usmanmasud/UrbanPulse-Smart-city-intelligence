@@ -49,9 +49,21 @@ function createApp() {
     next();
   });
 
-  app.get('/healthz', (_req, res) => {
-    db.get().prepare('SELECT 1').get();
-    res.json({ ok: true, time: new Date().toISOString() });
+  app.get('/healthz', async (_req, res) => {
+    try {
+      await db.get('SELECT 1 AS ok');
+      res.json({ ok: true, time: new Date().toISOString() });
+    } catch {
+      res.status(503).json({ ok: false });
+    }
+  });
+
+  // Public, unauthenticated flags the login page needs.
+  app.get('/api/config', async (_req, res, next) => {
+    try {
+      const demo = !!(await db.get("SELECT 1 AS x FROM organizations WHERE slug = 'demo-city'"));
+      res.json({ signup: config.allowSignup, demo });
+    } catch (e) { next(e); }
   });
 
   // Device & integration API (API key auth) — mounted before session auth.

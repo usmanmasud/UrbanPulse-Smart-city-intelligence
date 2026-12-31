@@ -10,22 +10,22 @@ const { REQUEST_CATEGORIES } = require('../lib/domain');
 const router = express.Router();
 const submitLimiter = rateLimit({ windowMs: 60 * 60e3, max: 10 });
 
-function orgBySlug(slug) {
-  const org = db.get().prepare('SELECT * FROM organizations WHERE slug = ?').get(String(slug));
+async function orgBySlug(slug) {
+  const org = await db.get('SELECT * FROM organizations WHERE slug = ?', String(slug));
   if (!org || !org.public_reporting) throw notFound('Reporting portal');
   return org;
 }
 
-router.get('/:slug', h((req, res) => {
-  const org = orgBySlug(req.params.slug);
+router.get('/:slug', h(async (req, res) => {
+  const org = await orgBySlug(req.params.slug);
   res.json({
     name: org.name, center: [org.center_lat, org.center_lng], categories: REQUEST_CATEGORIES,
-    zones: db.get().prepare('SELECT id, name FROM zones WHERE org_id = ? ORDER BY name').all(org.id),
+    zones: await db.all('SELECT id, name FROM zones WHERE org_id = ? ORDER BY name', org.id),
   });
 }));
 
-router.post('/:slug/requests', submitLimiter, h((req, res) => {
-  const org = orgBySlug(req.params.slug);
+router.post('/:slug/requests', submitLimiter, h(async (req, res) => {
+  const org = await orgBySlug(req.params.slug);
   // Honeypot field: bots fill it, humans never see it.
   if (req.body && req.body.website) throw new HttpError(400, 'Rejected');
   const v = validate(req.body, {
@@ -39,20 +39,19 @@ router.post('/:slug/requests', submitLimiter, h((req, res) => {
     reporter_name: { type: 'string', max: 120 },
     reporter_contact: { type: 'string', max: 120 },
   });
-  if (v.zone_id && !db.get().prepare('SELECT 1 FROM zones WHERE id = ? AND org_id = ?').get(v.zone_id, org.id)) v.zone_id = null;
-  const id = db.tx(() => createRequest(org.id, { ...v, priority: 'medium' }, { source: 'citizen' }));
-  const ref = db.get().prepare('SELECT ref FROM service_requests WHERE id = ?').get(id).ref;
+  if (v.zone_id && !(await db.get('SELECT 1 AS x FROM zones WHERE id = ? AND org_id = ?', v.zone_id, org.id))) v.zone_id = null;
+  const { ref } = await createRequest(org.id, { ...v, priority: 'medium' }, { source: 'citizen' });
   res.status(201).json({ ref });
 }));
 
 /** Status lookup by reference — returns no personal data. */
-router.get('/:slug/requests/:ref', h((req, res) => {
-  const org = orgBySlug(req.params.slug);
-  const r = db.get().prepare(`SELECT id, ref, title, category, status, created_at, updated_at, resolved_at
-    FROM service_requests WHERE org_id = ? AND ref = ?`).get(org.id, String(req.params.ref).toUpperCase());
+router.get('/:slug/requests/:ref', h(async (req, res) => {
+  const org = await orgBySlug(req.params.slug);
+  const r = await db.get(`SELECT id, ref, title, category, status, created_at, updated_at, resolved_at
+    FROM service_requests WHERE org_id = ? AND ref = ?`, org.id, String(req.params.ref).toUpperCase());
   if (!r) throw notFound('Request');
-  const updates = db.get().prepare(`SELECT type, body, created_at FROM request_events
-    WHERE request_id = ? AND type IN ('created','status') ORDER BY id`).all(r.id);
+  const updates = await db.all(`SELECT type, body, created_at FROM request_events
+    WHERE request_id = ? AND type IN ('created','status') ORDER BY id`, r.id);
   delete r.id;
   res.json({ ...r, updates });
 }));

@@ -10,7 +10,7 @@ const { createApp } = require('../server/app');
 let server, base;
 
 before(async () => {
-  db.open(':memory:');
+  await db.open(':memory:');
   server = createApp().listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -234,4 +234,31 @@ test('password change signs out other sessions', async () => {
   assert.equal(r.status, 200);
   assert.equal((await other.get('/api/auth/me')).status, 401);
   assert.equal((await beta.get('/api/auth/me')).status, 200);
+});
+
+test('seeder builds the demo city; public-demo mode protects it', async () => {
+  const config = require('../server/config');
+  const { seed } = require('../server/seed');
+  await seed({ quiet: true });
+  const demo = client();
+  assert.equal((await demo.post('/api/auth/login', { email: 'demo@urbanpulse.local', password: 'demo1234' })).status, 200);
+  const summary = await demo.get('/api/dashboard/summary');
+  assert.ok(summary.body.requests.open > 0);
+  assert.equal(summary.body.sensors.total, 55);
+  assert.equal((await client().get('/api/config')).body.demo, true);
+
+  config.seedDemo = true;
+  try {
+    assert.equal((await demo.post('/api/auth/password', { current_password: 'demo1234', new_password: 'hijacked123' })).status, 403);
+    assert.equal((await demo.post('/api/org/users', { name: 'X', email: 'x@demo.test' })).status, 403);
+    assert.equal((await demo.patch('/api/org', { name: 'Defaced' })).status, 403);
+    const anyReq = (await demo.get('/api/requests?limit=1')).body.rows[0];
+    assert.equal((await demo.del(`/api/requests/${anyReq.id}`)).status, 403);
+    // Normal work is still allowed in the demo
+    assert.equal((await demo.patch(`/api/requests/${anyReq.id}`, { note: 'Visitor comment' })).status, 200);
+    // Other tenants are unaffected
+    assert.equal((await alpha.patch('/api/org', { name: 'Alpha City' })).status, 200);
+  } finally {
+    config.seedDemo = false;
+  }
 });

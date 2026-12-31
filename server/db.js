@@ -1,7 +1,14 @@
 'use strict';
+/**
+ * Database access. Uses libSQL, which talks to a local SQLite file (development, tests)
+ * or to a hosted Turso database (production) with the same API.
+ *
+ *   DATABASE_URL=file:./data/urbanpulse.db        (default)
+ *   DATABASE_URL=libsql://<db>-<org>.turso.io   DATABASE_AUTH_TOKEN=...
+ */
 const path = require('node:path');
 const fs = require('node:fs');
-const { DatabaseSync } = require('node:sqlite');
+const { createClient } = require('@libsql/client');
 const config = require('./config');
 
 const SCHEMA = `
@@ -166,47 +173,85 @@ CREATE TABLE IF NOT EXISTS audit_log (
 CREATE INDEX IF NOT EXISTS idx_audit_org ON audit_log(org_id, created_at);
 `;
 
-let db;
+let client;
 
-function open(file = config.dbFile) {
-  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
-  db = new DatabaseSync(file);
-  db.exec('PRAGMA foreign_keys = ON;');
-  if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
-  db.exec(SCHEMA);
-  migrate(db);
-  return db;
+function plain(rs) {
+  return rs.rows.map((row) => {
+    const o = {};
+    rs.columns.forEach((c, i) => { o[c] = row[i]; });
+    return o;
+  });
+}
+const norm = (args) => args.map((v) => (v === undefined ? null : typeof v === 'boolean' ? Number(v) : v));
+
+/** Query helpers bound to a client or a transaction. All return plain objects. */
+function bind(conn) {
+  const exec = (sql, args) => conn.execute({ sql, args: norm(args) });
+  return {
+    all: async (sql, ...args) => plain(await exec(sql, args)),
+    get: async (sql, ...args) => plain(await exec(sql, args))[0],
+    run: async (sql, ...args) => {
+      const r = await exec(sql, args);
+      return { changes: r.rowsAffected, lastInsertRowid: r.lastInsertRowid == null ? null : Number(r.lastInsertRowid) };
+    },
+    /** Many statements in one round trip, atomically. stmts: [[sql, ...args], ...] */
+    batch: async (stmts) => (conn.batch
+      ? conn.batch(stmts.map(([sql, ...args]) => ({ sql, args: norm(args) })), 'write')
+      : Promise.all(stmts.map(([sql, ...args]) => exec(sql, args)))),
+  };
+}
+
+const q = {
+  all: (...a) => api().all(...a),
+  get: (...a) => api().get(...a),
+  run: (...a) => api().run(...a),
+  batch: (...a) => api().batch(...a),
+  /** Run fn(tx) inside a write transaction; rolls back on throw. tx has all/get/run. */
+  async tx(fn) {
+    const t = await conn().transaction('write');
+    try {
+      const out = await fn(bind(t));
+      await t.commit();
+      return out;
+    } catch (e) {
+      await t.rollback().catch(() => {});
+      throw e;
+    } finally {
+      t.close();
+    }
+  },
+};
+
+let bound;
+function conn() {
+  if (!client) throw new Error('Database not opened; call db.open() first');
+  return client;
+}
+function api() { return bound || (bound = bind(conn())); }
+
+async function open(url = config.dbUrl, authToken = config.dbAuthToken) {
+  if (url.startsWith('file:')) fs.mkdirSync(path.dirname(path.resolve(url.slice(5))), { recursive: true });
+  client = createClient({ url, authToken: authToken || undefined, intMode: 'number' });
+  bound = undefined;
+  const local = url.startsWith('file:') || url === ':memory:';
+  if (local) await client.execute('PRAGMA busy_timeout = 5000');
+  if (url.startsWith('file:')) await client.execute('PRAGMA journal_mode = WAL');
+  await client.execute('PRAGMA foreign_keys = ON');
+  await client.executeMultiple(SCHEMA);
+  await migrate();
+  return q;
 }
 
 /** Additive migrations for databases created by older versions. */
-function migrate(d) {
-  const cols = (t) => d.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-  if (!cols('service_requests').includes('sensor_id')) {
-    d.exec('ALTER TABLE service_requests ADD COLUMN sensor_id INTEGER REFERENCES sensors(id) ON DELETE SET NULL');
+async function migrate() {
+  const cols = async (t) => (await q.all(`PRAGMA table_info(${t})`)).map((c) => c.name);
+  if (!(await cols('service_requests')).includes('sensor_id')) {
+    await q.run('ALTER TABLE service_requests ADD COLUMN sensor_id INTEGER REFERENCES sensors(id) ON DELETE SET NULL');
   }
-}
-
-function get() {
-  if (!db) open();
-  return db;
 }
 
 function close() {
-  if (db) { db.close(); db = undefined; }
+  if (client) { client.close(); client = undefined; bound = undefined; }
 }
 
-/** Run fn inside a transaction; rolls back on throw. */
-function tx(fn) {
-  const d = get();
-  d.exec('BEGIN');
-  try {
-    const out = fn(d);
-    d.exec('COMMIT');
-    return out;
-  } catch (e) {
-    d.exec('ROLLBACK');
-    throw e;
-  }
-}
-
-module.exports = { open, get, close, tx };
+module.exports = { open, close, ...q, tx: q.tx };

@@ -16,7 +16,12 @@ const env = process.env;
 module.exports = {
   port: Number(env.PORT) || 3000,
   host: env.HOST || '0.0.0.0',
-  dbFile: env.DB_FILE || path.join(__dirname, '..', 'data', 'urbanpulse.db'),
+  // Local file by default; set DATABASE_URL (libsql://…) + DATABASE_AUTH_TOKEN to use Turso.
+  dbUrl: env.DATABASE_URL || (env.DB_FILE === ':memory:' ? ':memory:'
+    : `file:${env.DB_FILE || path.join(__dirname, '..', 'data', 'urbanpulse.db')}`),
+  dbAuthToken: env.DATABASE_AUTH_TOKEN || '',
+  // Create the demo organization on first start (useful for a public showcase).
+  seedDemo: env.SEED_DEMO === 'true',
   production: env.NODE_ENV === 'production',
   // Set COOKIE_SECURE=true when serving over HTTPS (recommended in production).
   cookieSecure: env.COOKIE_SECURE === 'true',

@@ -120,6 +120,7 @@ function renderShell(active, title) {
 export { refreshBadges };
 
 // ---------- auth screens
+let publicConfig = { signup: true, demo: false };
 function renderAuth(mode = 'login') {
   const isLogin = mode === 'login';
   mount(document.body, html`
@@ -147,14 +148,15 @@ function renderAuth(mode = 'login') {
           <label class="field"><span>Password</span><input name="password" type="password" required minlength="${isLogin ? 1 : 8}" autocomplete="${isLogin ? 'current-password' : 'new-password'}"></label>
           <div class="err-msg" id="auth-err" role="alert"></div>
           <button class="btn primary" type="submit">${isLogin ? 'Sign in' : 'Create account'}</button>
-          <p class="muted small">${isLogin
-            ? html`New to UrbanPulse? <a href="#" id="swap">Create an account</a>`
-            : html`Already have an account? <a href="#" id="swap">Sign in</a>`}</p>
-          ${isLogin ? html`<p class="muted small">Demo: <code>demo@urbanpulse.local</code> / <code>demo1234</code> (after <code>npm run seed</code>)</p>` : ''}
+          ${publicConfig.signup || !isLogin ? html`<p class="muted small">${isLogin
+            ? html`New to UrbanPulse? <a href="#" id="swap">Start a free trial</a>`
+            : html`Already have an account? <a href="#" id="swap">Sign in</a>`}</p>` : ''}
+          ${isLogin && publicConfig.demo ? html`<p class="muted small">Try the demo city: <code>demo@urbanpulse.local</code> / <code>demo1234</code></p>` : ''}
         </form>
       </section>
     </div>`);
-  $('#swap').addEventListener('click', (e) => { e.preventDefault(); renderAuth(isLogin ? 'signup' : 'login'); });
+  const swap = $('#swap');
+  if (swap) swap.addEventListener('click', (e) => { e.preventDefault(); renderAuth(isLogin ? 'signup' : 'login'); });
   $('#auth-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button[type=submit]');
@@ -181,6 +183,7 @@ async function boot() {
     state.meta = await api.get('/api/meta');
   } catch {
     state.user = null;
+    try { publicConfig = await api.get('/api/config'); } catch { /* keep defaults */ }
     renderAuth('login');
     return;
   }

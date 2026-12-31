@@ -1,7 +1,7 @@
 'use strict';
 const express = require('express');
 const db = require('../db');
-const { requireRole } = require('../lib/auth');
+const { requireRole, blockInDemo } = require('../lib/auth');
 const { validate, h, notFound, bad, nowIso, toCsv } = require('../lib/http');
 const { audit, createRequest } = require('../lib/services');
 const { REQUEST_CATEGORIES, PRIORITIES, REQUEST_STATUSES, OPEN_STATUSES, SLA_HOURS } = require('../lib/domain');
@@ -46,33 +46,35 @@ function buildFilter(req) {
   return { sql: where.join(' AND '), args };
 }
 
-router.get('/', requireRole('viewer'), (req, res) => {
+router.get('/', requireRole('viewer'), h(async (req, res) => {
   const { sql, args } = buildFilter(req);
   const limit = Math.min(Number(req.query.limit) || 50, 500);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
   const sort = { newest: 'r.created_at DESC', oldest: 'r.created_at ASC', due: 'r.sla_due_at ASC', priority:
     "CASE r.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, r.sla_due_at ASC" }[req.query.sort] || 'r.created_at DESC';
-  const total = db.get().prepare(`SELECT COUNT(*) AS n FROM service_requests r WHERE ${sql}`).get(...args).n;
-  const rows = db.get().prepare(`${BASE} WHERE ${sql} ORDER BY ${sort} LIMIT ? OFFSET ?`).all(...args, limit, offset);
-  res.json({ total, rows: rows.map(decorate) });
-});
+  const [count, rows] = await Promise.all([
+    db.get(`SELECT COUNT(*) AS n FROM service_requests r WHERE ${sql}`, ...args),
+    db.all(`${BASE} WHERE ${sql} ORDER BY ${sort} LIMIT ? OFFSET ?`, ...args, limit, offset),
+  ]);
+  res.json({ total: count.n, rows: rows.map(decorate) });
+}));
 
-router.get('/export.csv', requireRole('viewer'), (req, res) => {
+router.get('/export.csv', requireRole('viewer'), h(async (req, res) => {
   const { sql, args } = buildFilter(req);
-  const rows = db.get().prepare(`${BASE} WHERE ${sql} ORDER BY r.created_at DESC LIMIT 50000`).all(...args).map(decorate);
+  const rows = (await db.all(`${BASE} WHERE ${sql} ORDER BY r.created_at DESC LIMIT 50000`, ...args)).map(decorate);
   const cols = ['ref', 'title', 'category', 'priority', 'status', 'source', 'zone_name', 'asset_name', 'address',
     'assignee_name', 'reporter_name', 'created_at', 'sla_due_at', 'resolved_at', 'overdue', 'lat', 'lng'];
   res.set('Content-Type', 'text/csv; charset=utf-8');
   res.set('Content-Disposition', `attachment; filename="service-requests-${new Date().toISOString().slice(0, 10)}.csv"`);
   res.send(toCsv(rows, cols));
-});
+}));
 
-router.get('/:id', requireRole('viewer'), h((req, res) => {
-  const r = db.get().prepare(`${BASE} WHERE r.id = ? AND r.org_id = ?`).get(req.params.id, req.org.id);
+router.get('/:id', requireRole('viewer'), h(async (req, res) => {
+  const r = await db.get(`${BASE} WHERE r.id = ? AND r.org_id = ?`, req.params.id, req.org.id);
   if (!r) throw notFound('Request');
-  const events = db.get().prepare(`
+  const events = await db.all(`
     SELECT e.*, u.name AS user_name FROM request_events e LEFT JOIN users u ON u.id = e.user_id
-    WHERE e.request_id = ? ORDER BY e.id ASC`).all(r.id);
+    WHERE e.request_id = ? ORDER BY e.id ASC`, r.id);
   res.json({ ...decorate(r), events });
 }));
 
@@ -93,24 +95,23 @@ const SPEC = {
 };
 
 /** Ensure referenced ids belong to this org (prevents cross-tenant linking). */
-function checkRefs(orgId, v) {
-  const d = db.get();
-  if (v.zone_id && !d.prepare('SELECT 1 FROM zones WHERE id = ? AND org_id = ?').get(v.zone_id, orgId)) throw bad('Unknown zone');
-  if (v.asset_id && !d.prepare('SELECT 1 FROM assets WHERE id = ? AND org_id = ?').get(v.asset_id, orgId)) throw bad('Unknown asset');
-  if (v.sensor_id && !d.prepare('SELECT 1 FROM sensors WHERE id = ? AND org_id = ?').get(v.sensor_id, orgId)) throw bad('Unknown sensor');
-  if (v.assignee_id && !d.prepare('SELECT 1 FROM users WHERE id = ? AND org_id = ? AND active = 1').get(v.assignee_id, orgId)) throw bad('Unknown assignee');
+async function checkRefs(orgId, v) {
+  const has = (sql, id) => db.get(sql, id, orgId);
+  if (v.zone_id && !(await has('SELECT 1 AS x FROM zones WHERE id = ? AND org_id = ?', v.zone_id))) throw bad('Unknown zone');
+  if (v.asset_id && !(await has('SELECT 1 AS x FROM assets WHERE id = ? AND org_id = ?', v.asset_id))) throw bad('Unknown asset');
+  if (v.sensor_id && !(await has('SELECT 1 AS x FROM sensors WHERE id = ? AND org_id = ?', v.sensor_id))) throw bad('Unknown sensor');
+  if (v.assignee_id && !(await has('SELECT 1 AS x FROM users WHERE id = ? AND org_id = ? AND active = 1', v.assignee_id))) throw bad('Unknown assignee');
 }
 
-router.post('/', requireRole('operator'), h((req, res) => {
+router.post('/', requireRole('operator'), h(async (req, res) => {
   const v = validate(req.body, SPEC);
-  checkRefs(req.org.id, v);
-  const id = db.tx(() => createRequest(req.org.id, v, { userId: req.user.id, source: 'staff' }));
-  res.status(201).json({ id });
+  await checkRefs(req.org.id, v);
+  const { id, ref } = await createRequest(req.org.id, v, { userId: req.user.id, source: 'staff' });
+  res.status(201).json({ id, ref });
 }));
 
-router.patch('/:id', requireRole('operator'), h((req, res) => {
-  const d = db.get();
-  const cur = d.prepare('SELECT * FROM service_requests WHERE id = ? AND org_id = ?').get(req.params.id, req.org.id);
+router.patch('/:id', requireRole('operator'), h(async (req, res) => {
+  const cur = await db.get('SELECT * FROM service_requests WHERE id = ? AND org_id = ?', req.params.id, req.org.id);
   if (!cur) throw notFound('Request');
   const v = validate(req.body, {
     ...SPEC,
@@ -120,10 +121,10 @@ router.patch('/:id', requireRole('operator'), h((req, res) => {
     status: { type: 'string', enum: REQUEST_STATUSES },
     note: { type: 'string', max: 4000 },
   }, { partial: true });
-  checkRefs(req.org.id, v);
+  await checkRefs(req.org.id, v);
   const note = v.note; delete v.note;
 
-  const users = new Map(d.prepare('SELECT id, name FROM users WHERE org_id = ?').all(req.org.id).map((u) => [u.id, u.name]));
+  const users = new Map((await db.all('SELECT id, name FROM users WHERE org_id = ?', req.org.id)).map((u) => [u.id, u.name]));
   const changes = [];
   const set = {};
   for (const [k, val] of Object.entries(v)) {
@@ -141,28 +142,30 @@ router.patch('/:id', requireRole('operator'), h((req, res) => {
   if (set.priority) {
     set.sla_due_at = new Date(Date.parse(cur.created_at) + SLA_HOURS[set.priority] * 3600e3).toISOString();
   }
-  db.tx(() => {
-    const keys = Object.keys(set);
-    if (keys.length) {
-      d.prepare(`UPDATE service_requests SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`)
-        .run(...keys.map((k) => set[k]), now, cur.id);
-    }
-    const ev = d.prepare('INSERT INTO request_events (request_id, user_id, type, body) VALUES (?,?,?,?)');
-    for (const [type, body] of changes) ev.run(cur.id, req.user.id, type, body);
-    if (note) ev.run(cur.id, req.user.id, 'comment', note);
-    // Resolving a sensor-raised request also resolves its alert.
-    if (set.status && ['resolved', 'closed'].includes(set.status) && cur.alert_id) {
-      d.prepare("UPDATE alerts SET status = 'resolved', resolved_at = ? WHERE id = ? AND status != 'resolved'").run(now, cur.alert_id);
-    }
-    audit(req.org.id, req.user.id, 'update', 'service_request', cur.id, { ...set, note: note ? true : undefined });
-  });
+  // One atomic round trip: field changes, timeline events, linked alert, audit entry.
+  const stmts = [];
+  const keys = Object.keys(set);
+  if (keys.length) {
+    stmts.push([`UPDATE service_requests SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`,
+      ...keys.map((k) => set[k]), now, cur.id]);
+  }
+  const ev = 'INSERT INTO request_events (request_id, user_id, type, body) VALUES (?,?,?,?)';
+  for (const [type, body] of changes) stmts.push([ev, cur.id, req.user.id, type, body]);
+  if (note) stmts.push([ev, cur.id, req.user.id, 'comment', note]);
+  // Resolving a sensor-raised request also resolves its alert.
+  if (set.status && ['resolved', 'closed'].includes(set.status) && cur.alert_id) {
+    stmts.push(["UPDATE alerts SET status = 'resolved', resolved_at = ? WHERE id = ? AND status != 'resolved'", now, cur.alert_id]);
+  }
+  stmts.push(['INSERT INTO audit_log (org_id, user_id, action, entity, entity_id, meta) VALUES (?,?,?,?,?,?)',
+    req.org.id, req.user.id, 'update', 'service_request', cur.id, JSON.stringify({ ...set, note: note ? true : undefined })]);
+  await db.batch(stmts);
   res.json({ ok: true });
 }));
 
-router.delete('/:id', requireRole('admin'), h((req, res) => {
-  const r = db.get().prepare('DELETE FROM service_requests WHERE id = ? AND org_id = ?').run(req.params.id, req.org.id);
+router.delete('/:id', requireRole('admin'), blockInDemo, h(async (req, res) => {
+  const r = await db.run('DELETE FROM service_requests WHERE id = ? AND org_id = ?', req.params.id, req.org.id);
   if (!r.changes) throw notFound('Request');
-  audit(req.org.id, req.user.id, 'delete', 'service_request', Number(req.params.id));
+  await audit(req.org.id, req.user.id, 'delete', 'service_request', Number(req.params.id));
   res.json({ ok: true });
 }));
 

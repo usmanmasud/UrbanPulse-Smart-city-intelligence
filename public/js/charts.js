@@ -87,18 +87,20 @@ export function lineChart(container, opts) {
     const svg = el('svg', { viewBox: `0 0 ${width} ${height}`, height, role: 'img', 'aria-label': opts.ariaLabel || 'Line chart' }, plot);
 
     // Grid + y ticks (recessive)
-    for (let i = 0; i <= 4; i++) {
-      const v = yMin + ((yMax - yMin) * i) / 4;
+    const span = yMax - yMin;
+    const steps = [4, 5, 3].find((n) => Number.isInteger(+(span / n).toFixed(6)) || (span / n) % 0.5 === 0) || 4;
+    for (let i = 0; i <= steps; i++) {
+      const v = yMin + (span * i) / steps;
       const y = sy(v);
       el('line', { x1: m.l, x2: width - m.r, y1: y, y2: y, class: i === 0 ? 'axis-line' : 'grid-line' }, svg);
       el('text', { x: m.l - 6, y: y + 4, 'text-anchor': 'end', class: 'tick' }, svg).textContent = fmtNum(v, yMax < 10 ? 1 : 0);
     }
     // X ticks
-    const span = x1 - x0;
+    const xSpan = x1 - x0;
     const nTicks = Math.max(2, Math.min(7, Math.floor(iw / 90)));
-    const xf = opts.xFormat || ((t) => defaultXFmt(t, span));
+    const xf = opts.xFormat || ((t) => defaultXFmt(t, xSpan));
     for (let i = 0; i < nTicks; i++) {
-      const t = x0 + (span * i) / (nTicks - 1);
+      const t = x0 + (xSpan * i) / (nTicks - 1);
       el('text', { x: sx(t), y: height - 6, 'text-anchor': i === 0 ? 'start' : i === nTicks - 1 ? 'end' : 'middle', class: 'tick' }, svg).textContent = xf(t);
     }
     // Threshold
@@ -139,7 +141,7 @@ export function lineChart(container, opts) {
         else dots[k].setAttribute('visibility', 'hidden');
       });
       rows.sort((a, b) => parseFloat(b.value) - parseFloat(a.value));
-      const head = opts.tipFormat ? opts.tipFormat(t) : new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: span > 2 * 86400e3 && !opts.hourly ? undefined : '2-digit', minute: span > 2 * 86400e3 && !opts.hourly ? undefined : '2-digit' });
+      const head = opts.tipFormat ? opts.tipFormat(t) : new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: xSpan > 2 * 86400e3 && !opts.hourly ? undefined : '2-digit', minute: xSpan > 2 * 86400e3 && !opts.hourly ? undefined : '2-digit' });
       if (cx === undefined) { const r = svg.getBoundingClientRect(); cx = r.left + (x / width) * r.width; cy = r.top + r.height / 2; }
       showTip(cx, cy, head, rows);
     };

@@ -6,7 +6,7 @@
   "private": true,
   "license": "UNLICENSED",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=20"
   },
   "scripts": {
     "start": "node server/index.js",
@@ -17,6 +17,7 @@
     "admin": "node server/admin.js"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "express": "^5.3.0",
     "leaflet": "^1.9.4"
   }
